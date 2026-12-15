@@ -1,0 +1,34 @@
+
+const $=id=>document.getElementById(id);
+const NAMES=['面见总览','覆盖与面见质量','礼物支持','标杆与重点提醒','公示与周月复盘','报销管理','历史记录'];
+const CATS=['价格变化','心态或出售动机','看房安排','新增独家或五证','其他需求','认可或共识','其他或信息不足','关系维护'];
+let dataset={snapshots:[]},page=0,reportTab=0;
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rate=(n,d)=>d?(n/d*100).toFixed(2)+'%':'—';
+const card=(label,n,sub='')=>'<div class="card kpi"><div class="label">'+esc(label)+'</div><div class="num">'+esc(n)+'</div><div class="sub">'+esc(sub)+'</div></div>';
+const tbl=(heads,rows)=>'<div class="tablewrap"><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const section=(name,body)=>'<section class="card"><div class="heading"><h2>'+esc(name)+'</h2></div>'+body+'</section>';
+const storesRows=stores=>stores.map(x=>[x.name,x.total.inSale,x.total.met,x.total.unmet,rate(x.total.met,x.total.inSale)]);
+function snapshot(){return dataset.snapshots.find(x=>x.cut===$('snapshot').value)||dataset.snapshots[0]}
+function selectedView(){const s=snapshot(),w=Number($('week').value||0);return s&&(s.weeks[w-1]||s.monthly)}
+function selectedScope(){let v=selectedView();return v&&(v.stores.find(s=>s.name===$('store').value)||v.all)}
+function setFilters(){const cur=snapshot();$('week').innerHTML='<option value="0">月度累计</option>'+((cur?.weeks||[]).map((w,i)=>'<option value="'+(i+1)+'">'+esc(w.label)+'</option>').join(''));$('store').innerHTML='<option>全部门店</option>'+((cur?.monthly.stores||[]).map(w=>'<option>'+esc(w.name)+'</option>').join(''))}
+function publicNav(i){page=i;reportTab=0;render()}
+$('nav').innerHTML=NAMES.map((n,i)=>'<button data-index="'+i+'">'+esc(n)+'</button>').join('');document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>publicNav(Number(b.dataset.index)));
+$('snapshot').onchange=()=>{setFilters();render()};$('week').onchange=()=>{render()};$('store').onchange=render;
+$('refreshShared').onclick=()=>load();
+async function load(){try{$('sync').textContent='正在加载…';let r=await fetch(new URL('public-summary.json',location.href).href+'?v='+Date.now(),{cache:'no-store'});if(r.status===404){dataset={snapshots:[]};$('sync').textContent='尚未发布公开统计'}else{if(!r.ok)throw Error('网络请求失败 '+r.status);let d=await r.json();if(d.version!==1||!Array.isArray(d.snapshots))throw Error('公开统计格式错误');dataset=d;dataset.snapshots.sort((a,b)=>b.cut.localeCompare(a.cut));$('sync').textContent='公开统计已同步'}$('snapshot').innerHTML=dataset.snapshots.map(s=>'<option value="'+esc(s.cut)+'">'+esc(s.cut)+'</option>').join('')||'<option>暂无数据</option>';setFilters();render()}catch(e){$('sync').textContent='读取失败';$('content').innerHTML=section('暂时无法读取数据','<div class="empty">'+esc(e.message)+'；请刷新后重试。</div>')}}
+function render(){
+ const s=snapshot(),v=selectedView(),scope=selectedScope(),t=scope?.total,allStore=$('store').value==='全部门店',ss=allStore?v?.stores||[]:[scope].filter(Boolean);$('title').textContent=NAMES[page];$('subtitle').textContent=s?'数据截止 '+s.cut+' · '+$('store').value+' · '+($('week').value==='0'?'月度累计':$('week').selectedOptions[0]?.textContent):'广州丽兹行 · 在售业主面见';document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',Number(b.dataset.index)===page));
+ if(page===5){$('content').innerHTML=section('报销管理 · 受保护','<div class="rule">赠礼、费用结算、付款凭证及人员明细不通过公开网页展示。请在受保护入口输入内部业务数据密码查看；需要编辑及发布的 BP 从管理端进入。</div><br><div class="row"><a class="button" style="color:#5c2d83;font-weight:bold" href="private.html?section=finance">查看报销明细</a><a href="admin.html?section=finance" style="color:#5c2d83;font-weight:bold">BP 报销管理</a></div>');return}
+ if(!s||!t){$('content').innerHTML=section('暂无公开统计','<div class="empty">工作台已上线。BP 完成数据导入并发布公开统计后，伙伴刷新即可查看，无需登录或输入密码。</div><div class="row"><a href="admin.html">前往 BP 管理端</a></div>');return}
+ let h='';
+ if(page===0){h='<div class="grid kpis">'+card('当前在售',t.inSale+' 套')+card('已面见',t.met+' 套','覆盖率 '+rate(t.met,t.inSale))+card('未面见',t.unmet+' 套')+card('伙伴参与率',rate(t.participants,t.people),t.participants+' / '+t.people+' 人')+'</div><div class="grid twocol">'+section('门店覆盖情况',tbl(['门店','在售','已面见','未面见','覆盖率'],storesRows(ss)))+section('重点房源覆盖',tbl(['房源类型','在售','已面见','未面见','覆盖率'],scope.types.map(x=>[x.name,x.inSale,x.met,x.unmet,rate(x.met,x.inSale)])))+'</div>'+section('周度记录',tbl(['周度','在售','面见','覆盖率'],s.weeks.map(w=>{let a=allStore?w.all.total:w.stores.find(x=>x.name===$('store').value)?.total;return[w.label,a?.inSale??0,a?.met??0,rate(a?.met,a?.inSale)]})))}
+ else if(page===1){h='<div class="grid kpis">'+card('已参与伙伴',t.participants+' 人',rate(t.participants,t.people))+card('明确结果',t.clear+' 套',rate(t.clear,t.met))+card('暂无反馈',t.noFeedback+' 套','正常状态')+'</div>'+section('面见结果分布（可多标签）',tbl(['类别','房源数','占已面见'],CATS.map((n,i)=>[n,t.categories[i],rate(t.categories[i],t.met)])))+section('各店参与及面见质量',tbl(['门店','参与人数','参与率','明确结果','明确结果率'],ss.map(x=>[x.name,x.total.participants+'/'+x.total.people,rate(x.total.participants,x.total.people),x.total.clear,rate(x.total.clear,x.total.met)])))}
+ else if(page===2){h='<div class="grid kpis">'+card('在售送礼标记',t.giftMarked+' 套','本月 Power 标记')+card('已面见且送礼',t.metGift+' 套')+card('送礼支持率',rate(t.metGift,t.met))+'</div>'+section('门店礼物支持',tbl(['门店','已面见','已面见且本月送礼','支持率'],ss.map(x=>[x.name,x.total.met,x.total.metGift,rate(x.total.metGift,x.total.met)])))+section('按房源类型',tbl(['房源类型','本月送礼标记','已面见且送礼'],scope.types.map(x=>[x.name,x.giftMarked,x.metGift])))}
+ else if(page===3){let sorted=[...ss].sort((a,b)=>b.total.met-a.total.met||b.total.met/b.total.inSale-a.total.met/a.total.inSale);h=section('门店面见标杆',tbl(['门店','已面见','覆盖率','明确结果'],sorted.map(x=>[x.name,x.total.met,rate(x.total.met,x.total.inSale),x.total.clear])))+section('重点提醒',tbl(['门店','TOP未见','七必卖未见','后续建议'],ss.map(x=>[x.name,x.types[0].unmet,x.types[3].unmet,'逐套跟进未覆盖房源'])))+'<p class="muted">个人及店组明细不公开，BP可在管理端查看并导出激励材料。</p>'}
+ else if(page===4){let w=s.weeks[Number($('week').value)-1]||s.weeks[Math.max(0,s.weeks.length-2)];let reports=w?.reports||[];h=section('三段式公示文案（全司脱敏）','<div class="tabs">'+['面见情况','覆盖与质量','礼物与举措'].map((v,i)=>'<button class="'+(i===reportTab?'selected':'')+'" onclick="reportTab='+i+';render()">'+v+'</button>').join('')+'</div><textarea class="report" id="publicText" readonly>'+esc(reports[reportTab]||'暂无数据')+'</textarea><br><button onclick="navigator.clipboard.writeText(document.getElementById(\'publicText\').value).then(()=>alert(\'已复制\'))">复制文案</button><p class="muted">完整 Word 复盘及房源明细由 BP 在管理端导出。</p>')}
+ else if(page===6){h=section('历史快照',tbl(['数据截止','在售','面见','覆盖率'],dataset.snapshots.map(x=>[x.cut,x.monthly.all.total.inSale,x.monthly.all.total.met,rate(x.monthly.all.total.met,x.monthly.all.total.inSale)])))}
+ $('content').innerHTML=h;
+}
+load();
