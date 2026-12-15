@@ -99,9 +99,26 @@ function hideGate(){ $('gate').classList.add('hide') }
 function initData(){return {snapshots:[],feedback:[],finance:{}}}
 let firstPrivateView=true;
 function refreshView(){refreshSelect();if(firstPrivateView&&new URLSearchParams(location.search).get('section')==='finance'){page='finance';firstPrivateView=false;}render();$('role').textContent=EDITOR?'本地管理草稿':'只读查看';$('loginBtn').classList.add('hide')}
-async function load(){try{if(!viewKey){showGate();$('sync').textContent='待解锁';return}if(dirty&&EDITOR&&!confirm('重新读取将丢弃未发布的本地修改，是否继续？'))return;let o=await remoteState();if(!o&&!EDITOR)throw Error('尚未初始化，请联系管理员');state=o?await decryptState(o,viewKey):initData();initialized=!!o;admin=EDITOR;dirty=false;refreshView();$('sync').textContent=EDITOR?'本地编辑草稿':'共享数据已读取';hideGate()}catch(e){$('sync').textContent='同步读取失败';$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message;showGate()}}
+async function load(){try{
+ if(!viewKey){
+  if(EDITOR){
+   $('sync').textContent='正在检查已发布数据…';let existing=await remoteState();
+   if(!existing){
+    if(dirty&&admin){$('sync').textContent='本地已修改，尚未发布';return;}
+    if(!admin){state=initData();snap=null;dirty=false;} initialized=false;admin=true;refreshView();hideGate();$('sync').textContent='新建本地草稿 · 无需密码';return;
+   }
+  }
+  showGate();$('sync').textContent='待解锁';return;
+ }
+ if(dirty&&EDITOR&&!confirm('重新读取将丢弃未发布的本地修改，是否继续？'))return;
+ let o=await remoteState();if(!o&&!EDITOR)throw Error('尚未初始化，请联系管理员');state=o?await decryptState(o,viewKey):initData();initialized=!!o;admin=EDITOR;dirty=false;refreshView();$('sync').textContent=EDITOR?'本地编辑草稿':'共享数据已读取';hideGate();
+ }catch(e){$('sync').textContent='同步读取失败';$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message;showGate()}}
 async function save(){if(!EDITOR||!admin)throw Error('只读页面不允许编辑');dirty=true;refreshView();$('sync').textContent='本地已修改，尚未发布';}
-$('gateView').onclick=async()=>{let pass=$('gatePass').value;try{if(pass.length<20)throw Error('请输入至少20位的高强度共享查看密码');$('gateError').textContent='正在解锁…';let o=await remoteState();if(!o&&!EDITOR)throw Error('共享数据尚未发布，请联系管理员');state=o?await decryptState(o,pass):initData();viewKey=pass;initialized=!!o;admin=EDITOR;dirty=false;hideGate();$('gatePass').value='';refreshView();$('sync').textContent=EDITOR?'本地编辑草稿':'共享数据已读取'}catch(e){$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message}}
+$('gateView').onclick=async()=>{let pass=$('gatePass').value;try{$('gateError').textContent='正在检查数据…';let o=await remoteState();
+ if(!o&&!EDITOR)throw Error('共享数据尚未发布，请联系管理员');
+ if(o&&pass.length<20)throw Error('已发布业务数据需要原来的高强度密码');
+ state=o?await decryptState(o,pass):initData();viewKey=pass;initialized=!!o;admin=EDITOR;dirty=false;hideGate();$('gatePass').value='';refreshView();$('sync').textContent=EDITOR?(o?'本地编辑草稿':'新建本地草稿 · 无需密码'):'共享数据已读取'
+ }catch(e){$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message}};
 $('loginBtn').classList.add('hide');
 $('refreshShared').onclick=()=>load();
 $('lockShared').onclick=()=>{if(dirty&&!confirm('未发布的修改会丢失，是否锁定？'))return;viewKey='';state=initData();snap=null;admin=false;initialized=false;dirty=false;refreshView();showGate();$('sync').textContent='已锁定'};
@@ -128,8 +145,10 @@ function exportPublicSummary(){
   $('sync').textContent='已导出脱敏汇总，请在 GitHub 发布';
   $('publishHelp').classList.remove('hide');
 }
-$('exportEncrypted').onclick=async()=>{if(!EDITOR||!admin||viewKey.length<20)return alert('请先打开本地管理草稿并输入高强度共享密码');try{let o=await encryptState(state,viewKey);download(SHARED_PATH,JSON.stringify(o),'application/json');$('sync').textContent='已导出加密文件，请在 GitHub 发布';$('publishHelp').classList.remove('hide')}catch(e){alert('导出加密文件失败：'+e.message)}};
-if(EDITOR){$('exportEncrypted').classList.remove('hide');$('exportPublic').classList.remove('hide');$('exportPublic').onclick=exportPublicSummary;$('draftHint').classList.remove('hide');$('gateView').textContent='打开管理草稿 / 首次初始化';$('gateTitle').textContent='广州面见工作台 · 管理草稿'}else{$('gateTitle').textContent='广州丽兹行面见工作台';}
+async function performEncryptedExport(){try{let o=await encryptState(state,viewKey);download(SHARED_PATH,JSON.stringify(o),'application/json');$('sync').textContent='已导出加密文件，请在 GitHub 发布';$('publishHelp').classList.remove('hide')}catch(e){alert('导出加密文件失败：'+e.message)}}
+function confirmExportKey(){let p=$('newEncryptionKey').value,q=$('confirmEncryptionKey').value;if(p.length<20){$('keyError').textContent='业务数据加密密码至少20位，仅在这次导出时设置。';return;}if(p!==q){$('keyError').textContent='两次密码不一致';return;}viewKey=p;closePanel();performEncryptedExport()}
+$('exportEncrypted').onclick=async()=>{if(!EDITOR||!admin)return alert('请先进入管理草稿');if(viewKey.length>=20)return performEncryptedExport();modalPanel('设置业务数据加密密码','<p>仅导出完整业务数据时需要密码。普通伙伴无需密码查看公开汇总。请使用密码管理器生成并保存20位以上的密码，以便今后读取报销和历史明细。</p><div class="form"><label>业务加密密码<input id="newEncryptionKey" type="password" autocomplete="new-password"></label><label>再次输入<input id="confirmEncryptionKey" type="password" autocomplete="new-password"></label></div><p id="keyError" class="danger"></p><button onclick="confirmExportKey()">确认并导出加密文件</button>')};
+if(EDITOR){$('exportEncrypted').classList.remove('hide');$('exportPublic').classList.remove('hide');$('exportPublic').onclick=exportPublicSummary;$('draftHint').classList.remove('hide');$('gateView').textContent='读取已发布数据 / 打开空白草稿';$('gateTitle').textContent='广州面见工作台 · 管理草稿'}else{$('gateTitle').textContent='广州丽兹行面见工作台';}
 window.addEventListener('beforeunload',e=>{if(EDITOR&&dirty){e.preventDefault();e.returnValue=''}});
 async function action(fn){if(!admin||busy)return;busy=true;try{await fn();await save()}catch(e){alert(e.message);await load()}finally{busy=false}}
 async function importMain(){let file=$('mainFile').files[0],cut=$('cut').value;if(!file||!cut)return alert('请选择文件及截止日期');await action(async()=>{let rows=await parse(file,true);if(!rows.length||!rows.some(r=>idOf(r)&&storeOf(r)))throw Error('请使用包含房源编号、门店及面见反馈列的在售房源面见与反馈表');if(!hasFeedbackColumn(rows))throw Error('未识别到面见反馈列，请确认表头为“面见反馈”或“面见反馈内容”。');state.snapshots=state.snapshots.filter(x=>x.cut!==cut||x.sample);snap={id:crypto.randomUUID(),cut,name:file.name,rows,singleTable:true};state.snapshots.push(snap);financeMonth=cut.slice(0,7);financeStore='全部门店';let scope=model(),s=calc(scope.all);alert('已读取 '+rows.length+' 行；当前选择范围在售 '+s.n+' 套，已面见 '+s.d+' 套，其中 '+s.m.filter(r=>r._has).length+' 套直接读取到反馈。正在同步。')})}
