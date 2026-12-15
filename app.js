@@ -97,15 +97,39 @@ async function remoteState(){let r=await fetch(new URL(SHARED_PATH,location.href
 function showGate(){ $('gate').classList.remove('hide') }
 function hideGate(){ $('gate').classList.add('hide') }
 function initData(){return {snapshots:[],feedback:[],finance:{}}}
-function refreshView(){refreshSelect();render();$('role').textContent=EDITOR?'本地管理草稿':'只读查看';$('loginBtn').classList.add('hide')}
+let firstPrivateView=true;
+function refreshView(){refreshSelect();if(firstPrivateView&&new URLSearchParams(location.search).get('section')==='finance'){page='finance';firstPrivateView=false;}render();$('role').textContent=EDITOR?'本地管理草稿':'只读查看';$('loginBtn').classList.add('hide')}
 async function load(){try{if(!viewKey){showGate();$('sync').textContent='待解锁';return}if(dirty&&EDITOR&&!confirm('重新读取将丢弃未发布的本地修改，是否继续？'))return;let o=await remoteState();if(!o&&!EDITOR)throw Error('尚未初始化，请联系管理员');state=o?await decryptState(o,viewKey):initData();initialized=!!o;admin=EDITOR;dirty=false;refreshView();$('sync').textContent=EDITOR?'本地编辑草稿':'共享数据已读取';hideGate()}catch(e){$('sync').textContent='同步读取失败';$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message;showGate()}}
 async function save(){if(!EDITOR||!admin)throw Error('只读页面不允许编辑');dirty=true;refreshView();$('sync').textContent='本地已修改，尚未发布';}
 $('gateView').onclick=async()=>{let pass=$('gatePass').value;try{if(pass.length<20)throw Error('请输入至少20位的高强度共享查看密码');$('gateError').textContent='正在解锁…';let o=await remoteState();if(!o&&!EDITOR)throw Error('共享数据尚未发布，请联系管理员');state=o?await decryptState(o,pass):initData();viewKey=pass;initialized=!!o;admin=EDITOR;dirty=false;hideGate();$('gatePass').value='';refreshView();$('sync').textContent=EDITOR?'本地编辑草稿':'共享数据已读取'}catch(e){$('gateError').textContent=e.name==='OperationError'?'共享密码不正确':e.message}}
 $('loginBtn').classList.add('hide');
 $('refreshShared').onclick=()=>load();
 $('lockShared').onclick=()=>{if(dirty&&!confirm('未发布的修改会丢失，是否锁定？'))return;viewKey='';state=initData();snap=null;admin=false;initialized=false;dirty=false;refreshView();showGate();$('sync').textContent='已锁定'};
+
+function buildPublicSummary(){
+  const previousSnap=snap,previousFilter=filter,previousWeek=$('week').value;
+  const pack=s=>({inSale:s.n,met:s.d,unmet:s.u,people:s.people.length,participants:s.part.length,clear:s.clear.length,categories:s.cats.slice(),noFeedback:s.m.filter(r=>!r._has).length,giftMarked:s.g.length,metGift:s.mg.length});
+  const types=[['TOP房源（去重）',r=>topS(r)||topH(r)],['门店TOP',topS],['户型TOP',topH],['七必卖',seven],['非七必卖',nonseven]];
+  const scope=(rows,wr)=>({total:pack(calc(rows,wr)),types:types.map(([name,fn])=>({name,...pack(calc(rows.filter(fn),wr))}))});
+  try{
+    filter='全部门店';
+    const snapshots=state.snapshots.filter(x=>!x.sample).map(item=>{
+      snap=item;setWeeks();$('week').value='0';const m=model(),weeks=m.weeks;
+      const view=wr=>({all:scope(m.all,wr),stores:STORES.map(name=>({name,...scope(m.all.filter(r=>storeOf(r)===name),wr)}))});
+      return {cut:item.cut,monthly:view(null),weeks:weeks.map((wr,i)=>{let reportModel={...m,wr};return {label:'第'+(i+1)+'周 '+span(...wr),from:wr[0],to:wr[1],...view(wr),reports:reportTexts(reportModel)}})};
+    });
+    return {version:1,generatedAt:new Date().toISOString(),snapshots};
+  }finally{snap=previousSnap;filter=previousFilter;setWeeks();$('week').value=previousWeek}
+}
+function exportPublicSummary(){
+  if(!EDITOR||!admin)return alert('请先开启管理草稿');
+  const summary=buildPublicSummary();
+  download('public-summary.json',JSON.stringify(summary),'application/json');
+  $('sync').textContent='已导出脱敏汇总，请在 GitHub 发布';
+  $('publishHelp').classList.remove('hide');
+}
 $('exportEncrypted').onclick=async()=>{if(!EDITOR||!admin||viewKey.length<20)return alert('请先打开本地管理草稿并输入高强度共享密码');try{let o=await encryptState(state,viewKey);download(SHARED_PATH,JSON.stringify(o),'application/json');$('sync').textContent='已导出加密文件，请在 GitHub 发布';$('publishHelp').classList.remove('hide')}catch(e){alert('导出加密文件失败：'+e.message)}};
-if(EDITOR){$('exportEncrypted').classList.remove('hide');$('draftHint').classList.remove('hide');$('gateView').textContent='打开管理草稿 / 首次初始化';$('gateTitle').textContent='广州面见工作台 · 管理草稿'}else{$('gateTitle').textContent='广州丽兹行面见工作台';}
+if(EDITOR){$('exportEncrypted').classList.remove('hide');$('exportPublic').classList.remove('hide');$('exportPublic').onclick=exportPublicSummary;$('draftHint').classList.remove('hide');$('gateView').textContent='打开管理草稿 / 首次初始化';$('gateTitle').textContent='广州面见工作台 · 管理草稿'}else{$('gateTitle').textContent='广州丽兹行面见工作台';}
 window.addEventListener('beforeunload',e=>{if(EDITOR&&dirty){e.preventDefault();e.returnValue=''}});
 async function action(fn){if(!admin||busy)return;busy=true;try{await fn();await save()}catch(e){alert(e.message);await load()}finally{busy=false}}
 async function importMain(){let file=$('mainFile').files[0],cut=$('cut').value;if(!file||!cut)return alert('请选择文件及截止日期');await action(async()=>{let rows=await parse(file,true);if(!rows.length||!rows.some(r=>idOf(r)&&storeOf(r)))throw Error('请使用包含房源编号、门店及面见反馈列的在售房源面见与反馈表');if(!hasFeedbackColumn(rows))throw Error('未识别到面见反馈列，请确认表头为“面见反馈”或“面见反馈内容”。');state.snapshots=state.snapshots.filter(x=>x.cut!==cut||x.sample);snap={id:crypto.randomUUID(),cut,name:file.name,rows,singleTable:true};state.snapshots.push(snap);financeMonth=cut.slice(0,7);financeStore='全部门店';let scope=model(),s=calc(scope.all);alert('已读取 '+rows.length+' 行；当前选择范围在售 '+s.n+' 套，已面见 '+s.d+' 套，其中 '+s.m.filter(r=>r._has).length+' 套直接读取到反馈。正在同步。')})}
